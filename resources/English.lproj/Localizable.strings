@@ -3,7 +3,7 @@
 
 "SU_TITLE" = "eID Software";
 "SU_ERROR" = "Error";
-"SU_14" = "macOS must be 14 or newer.";
+"SU_14" = "macOS must be 14.4 or newer.";
 "SU_BASE" = "Base components";
 "SU_FIREFOX" = "Firefox authentication and signing support";
 "SU_CHROME" = "Chrome authentication and signing support";
