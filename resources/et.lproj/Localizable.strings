@@ -3,7 +3,7 @@
 
 "SU_TITLE" = "eID tarkvara";
 "SU_ERROR" = "Viga";
-"SU_14" = "macOS peab olema 14 või uuem.";
+"SU_14" = "macOS peab olema 14.4 või uuem.";
 "SU_BASE" = "Baas komponendid";
 "SU_FIREFOX" = "Firefox isikutuvastamise ja allkirjastamise tugi";
 "SU_CHROME" = "Chrome isikutuvastamise ja allkirjastamise tugi";
