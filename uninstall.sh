@@ -4,60 +4,110 @@
 
 # UNINSTALLS Open-EID SOFTWARE
 
-function remove_all {
-    echo 'Removing Updater'
-    for user in $(dscl . list /Users |grep -v -e '^_.*' -e Guest -e root -e daemon -e nobody); do
-        sudo -u "${user}" /Library/PreferencePanes/id-updater.prefPane/Contents/Resources/id-updater-helper -remove
+shopt -s nullglob
+failures=()
+
+fail() {
+    echo "ERROR: $*" >&2
+    failures+=("$*")
+}
+
+# Items that are already absent count as removed
+remove_paths() {
+    local path
+    for path in "$@"; do
+        sudo test -e "$path" -o -L "$path" || continue
+        sudo rm -rf -- "$path"
+        if sudo test -e "$path" -o -L "$path"; then
+            fail "could not remove $path"
+        fi
     done
-    sudo rm -rf /Library/PreferencePanes/id-updater.prefPane
+}
+
+block_firefox_extension() {
+    if ! sudo defaults write /Library/Preferences/org.mozilla.firefox.plist ExtensionSettings \
+        -dict-add "'$1'" "{ 'installation_mode' = 'blocked'; }"; then
+        fail "could not block Firefox extension $1"
+    fi
+}
+
+forget_receipt() {
+    local id
+    for id in "$@"; do
+        pkgutil --pkg-info "$id" >/dev/null 2>&1 || continue
+        if ! sudo pkgutil --forget "$id" >/dev/null; then
+            fail "could not forget package receipt $id"
+        fi
+    done
+}
+
+# Prints one local user account name per line: UniqueID 500 and up are people,
+# lower IDs are system and service accounts. Names may contain spaces.
+local_users() {
+    dscl . -list /Users UniqueID |
+        sed -nE 's/^(.*[^[:space:]])[[:space:]]+(-?[0-9]+)$/\2 \1/p' |
+        while read -r uid user; do
+            [[ $uid -ge 500 ]] && printf '%s\n' "$user"
+        done
+}
+
+function remove_all {
+    # Without sudo every existence check below would fail, and report items as already absent
+    if ! sudo -v; then
+        echo 'Uninstall needs administrator rights, nothing was removed.' >&2
+        exit 1
+    fi
+
+    echo 'Removing Updater'
+    local helper=/Library/PreferencePanes/id-updater.prefPane/Contents/Resources/id-updater-helper
+    local user home agent
+    # Read the names on fd 3, so nothing in the loop can consume them from stdin
+    while IFS= read -r user <&3; do
+        home=$(dscl . -read "/Users/${user}" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p')
+        agent="${home}/Library/LaunchAgents/ee.ria.id-updater.plist"
+        if [[ -z $home ]] || ! sudo test -e "$agent"; then
+            continue
+        fi
+        if [[ -x $helper ]]; then
+            if ! sudo -u "${user}" "$helper" -remove </dev/null; then
+                fail "could not unload updater for $user"
+            fi
+        else
+            fail "could not unload updater for $user: helper is missing or not executable"
+        fi
+        remove_paths "$agent"
+    done 3< <(local_users)
+    remove_paths /Library/PreferencePanes/id-updater.prefPane
 
     echo 'Removing browser plug-ins and extensions'
-    sudo rm -rf \
-        /Library/Google/Chrome/NativeMessagingHosts/chrome-token-signing.app \
-        /Library/Google/Chrome/NativeMessagingHosts/ee.ria.esteid.json \
+    remove_paths \
         /Library/Google/Chrome/NativeMessagingHosts/eu.webeid.json \
-        /Library/Application\ Support/Google/Chrome/External\ Extensions/ckjefchnfjhjfedoccjbhjpbncimppeg.json \
         /Library/Application\ Support/Google/Chrome/External\ Extensions/ncibgoaomkmdpilpocfeponihegamlic.json \
-        /Library/Application\ Support/Mozilla/NativeMessagingHosts/ee.ria.esteid.json \
         /Library/Application\ Support/Mozilla/NativeMessagingHosts/eu.webeid.json \
-        /Library/Application\ Support/Mozilla/PKCS11Modules/onepinopenscpkcs11.json \
-        /Library/Application\ Support/Mozilla/PKCS11Modules/idemiaawppkcs11.json \
-        /Library/Application\ Support/Mozilla/Extensions/\{ec8030f7-c20a-464f-9b0e-13a3a9e97384\}/\{443830f0-1fff-4f9a-aa1e-444bafbc7319\}.xpi \
-        /Library/Application\ Support/Mozilla/Extensions/\{ec8030f7-c20a-464f-9b0e-13a3a9e97384\}/\{02274e0c-d135-45f0-8a9c-32b35110e10d\}.xpi \
-        /Applications/Utilities/TokenSigningSafariHelper.app \
         /Applications/Utilities/web-eid.app
-    sudo profiles remove --identifier ee.ria.chrome-token-signing
-    sudo profiles remove --identifier eu.web-eid.web-eid
-    osascript -e 'tell application "System Events" to delete login item "TokenSigningSafariHelper"'
-    PLIST=/Library/Preferences/org.mozilla.firefox.plist
-    sudo defaults write ${PLIST} ExtensionSettings -dict-add "'{02274e0c-d135-45f0-8a9c-32b35110e10d}'" "{ 'installation_mode' = 'blocked'; }"
-    sudo defaults write ${PLIST} ExtensionSettings -dict-add "'{443830f0-1fff-4f9a-aa1e-444bafbc7319}'" "{ 'installation_mode' = 'blocked'; }"
-    sudo defaults write ${PLIST} ExtensionSettings -dict-add "'{e68418bc-f2b0-4459-a9ea-3e72b6751b07}'" "{ 'installation_mode' = 'blocked'; }"
+    block_firefox_extension '{e68418bc-f2b0-4459-a9ea-3e72b6751b07}'
 
     echo 'Removing Drivers'
-    sudo rm -rf /Applications/Utilities/EstEIDTokenApp.app
+    remove_paths /Applications/Utilities/EstEIDTokenApp.app
 
     echo 'Cleaning up'
-    sudo pkgutil --forget ee.ria.open-eid
-    sudo pkgutil --forget ee.ria.ID-updater
-    sudo pkgutil --forget ee.ria.esteid-ctk-tokend
-    sudo pkgutil --forget ee.ria.firefox-pkcs11-loader
-    sudo pkgutil --forget ee.ria.chrome-token-signing
-    sudo pkgutil --forget ee.ria.token-signing-chrome
-    sudo pkgutil --forget ee.ria.token-signing-firefox
-    sudo pkgutil --forget ee.ria.token-signing-chrome-policy
-    sudo pkgutil --forget ee.ria.safari-token-signing
-    sudo pkgutil --forget eu.web-eid.web-eid
-    sudo pkgutil --forget eu.web-eid.web-eid-native
-    sudo pkgutil --forget eu.web-eid.web-eid-chrome
-    sudo pkgutil --forget eu.web-eid.web-eid-chrome-policy
-    sudo pkgutil --forget eu.web-eid.web-eid-firefox
-    sudo rm -rf /Library/Preferences/ee.ria.*
+    forget_receipt ee.ria.open-eid \
+        ee.ria.ID-updater \
+        ee.ria.esteid-ctk-tokend \
+        eu.web-eid.web-eid \
+        eu.web-eid.web-eid-chrome \
+        eu.web-eid.web-eid-firefox
+    remove_paths /Library/Preferences/ee.ria.*
 
+    if (( ${#failures[@]} )); then
+        echo "Uninstall incomplete, could not remove:"
+        printf '  %s\n' "${failures[@]}"
+        exit 1
+    fi
     echo 'Uninstall done!'
 }
 
-read -n1 -p 'Uninstall Open-EID Software? [y/N] '
+read -r -n1 -p 'Uninstall Open-EID Software? [y/N] '
 echo
 
 case $REPLY in
